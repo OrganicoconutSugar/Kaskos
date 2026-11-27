@@ -1,0 +1,238 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TxType {
+  INCOME
+  EXPENSE
+}
+enum WalletType {
+  CASH
+  BANK
+  EWALLET
+}
+enum SplitMode {
+  EQUAL
+  ITEMIZED
+  PERCENT
+  EXACT
+}
+enum MemberRole {
+  OWNER
+  MEMBER
+}
+enum NotifType {
+  BUDGET_WARNING
+  BILL_ADDED
+  SETTLEMENT_RECEIVED
+  REMINDER
+}
+
+model User {
+  id               String   @id @default(cuid())
+  name             String
+  email            String   @unique
+  passwordHash     String
+  avatarColor      String   @default("#D9EC5B")
+  monthlyAllowance Int      @default(0)
+  payday           Int      @default(1)
+  createdAt        DateTime @default(now())
+
+  wallets       Wallet[]
+  categories    Category[]
+  transactions  Transaction[]
+  memberships   GroupMember[]
+  notifications Notification[]
+}
+
+model Wallet {
+  id             String     @id @default(cuid())
+  userId         String
+  name           String
+  type           WalletType @default(CASH)
+  initialBalance Int        @default(0)
+  isDefault      Boolean    @default(false)
+  archivedAt     DateTime?
+  createdAt      DateTime   @default(now())
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+
+  @@index([userId])
+}
+
+model Category {
+  id           String    @id @default(cuid())
+  userId       String
+  name         String
+  type         TxType    @default(EXPENSE)
+  icon         String    @default("🎲")
+  color        String    @default("#D9EC5B")
+  budgetAmount Int       @default(0)
+  sortOrder    Int       @default(0)
+  archivedAt   DateTime?
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+
+  @@unique([userId, type, name])
+  @@index([userId])
+}
+
+model Transaction {
+  id          String   @id @default(cuid())
+  userId      String
+  walletId    String
+  categoryId  String
+  type        TxType
+  amount      Int
+  note        String   @default("")
+  date        DateTime @db.Date
+  billShareId String?  @unique
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallet    Wallet     @relation(fields: [walletId], references: [id])
+  category  Category   @relation(fields: [categoryId], references: [id])
+  billShare BillShare? @relation(fields: [billShareId], references: [id], onDelete: SetNull)
+
+  @@index([userId, date])
+  @@index([userId, categoryId, date])
+}
+
+model Group {
+  id          String   @id @default(cuid())
+  name        String
+  emoji       String   @default("🏠")
+  inviteCode  String   @unique
+  createdAt   DateTime @default(now())
+
+  members     GroupMember[]
+  bills       Bill[]
+  settlements Settlement[]
+}
+
+model GroupMember {
+  id          String     @id @default(cuid())
+  groupId     String
+  userId      String?
+  displayName String
+  role        MemberRole @default(MEMBER)
+  joinedAt    DateTime   @default(now())
+  removedAt   DateTime?
+
+  group  Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user   User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  billsPaid          Bill[]               @relation("BillPayer")
+  billsCreated       Bill[]               @relation("BillCreator")
+  shares             BillShare[]
+  itemAssignments    BillItemAssignee[]
+  settlementsFrom    Settlement[]         @relation("SettleFrom")
+  settlementsTo      Settlement[]         @relation("SettleTo")
+  settlementsCreated Settlement[]         @relation("SettleCreator")
+
+  @@unique([groupId, userId])
+  @@index([groupId])
+}
+
+model Bill {
+  id          String    @id @default(cuid())
+  groupId     String
+  title       String
+  total       Int
+  extraAmount Int       @default(0)
+  splitMode   SplitMode
+  paidById    String
+  createdById String
+  date        DateTime  @db.Date
+  categoryName String   @default("Lainnya")
+  note        String    @default("")
+  receiptUrl  String?
+  deletedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  group     Group       @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  paidBy    GroupMember @relation("BillPayer", fields: [paidById], references: [id])
+  createdBy GroupMember @relation("BillCreator", fields: [createdById], references: [id])
+  items     BillItem[]
+  shares    BillShare[]
+
+  @@index([groupId, date])
+}
+
+model BillItem {
+  id     String @id @default(cuid())
+  billId String
+  name   String
+  price  Int
+  qty    Int    @default(1)
+
+  bill      Bill               @relation(fields: [billId], references: [id], onDelete: Cascade)
+  assignees BillItemAssignee[]
+}
+
+model BillItemAssignee {
+  itemId   String
+  memberId String
+
+  item   BillItem    @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  member GroupMember @relation(fields: [memberId], references: [id])
+
+  @@id([itemId, memberId])
+}
+
+model BillShare {
+  id       String @id @default(cuid())
+  billId   String
+  memberId String
+  amount   Int
+  bps      Int?   // basis points, hanya mode PERCENT
+
+  bill        Bill         @relation(fields: [billId], references: [id], onDelete: Cascade)
+  member      GroupMember  @relation(fields: [memberId], references: [id])
+  transaction Transaction?
+
+  @@unique([billId, memberId])
+}
+
+model Settlement {
+  id           String   @id @default(cuid())
+  groupId      String
+  fromMemberId String
+  toMemberId   String
+  amount       Int
+  note         String   @default("")
+  proofUrl     String?
+  date         DateTime @db.Date
+  createdById  String
+  createdAt    DateTime @default(now())
+
+  group     Group       @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  from      GroupMember @relation("SettleFrom", fields: [fromMemberId], references: [id])
+  to        GroupMember @relation("SettleTo", fields: [toMemberId], references: [id])
+  createdBy GroupMember @relation("SettleCreator", fields: [createdById], references: [id])
+
+  @@index([groupId, date])
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  type      NotifType
+  title     String
+  body      String    @default("")
+  data      Json?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+}
